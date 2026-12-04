@@ -27,9 +27,9 @@ function readArguments(args: string[]): { input: string; output: string } {
     }
   }
 
-  if (input === undefined) throw new Error('missing required --input <path>');
-  if (output === undefined) throw new Error('missing required --output <dir>');
-  return { input, output };
+  const resolvedInput = input ?? join(process.env.MAKEFUN_INPUT_DIR ?? '/input', 'snapshot.json');
+  const resolvedOutput = output ?? process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+  return { input: resolvedInput, output: resolvedOutput };
 }
 
 function main(): void {
