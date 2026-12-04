@@ -3,7 +3,7 @@
   var D = window.RADAR;
   var root = document.getElementById('board');
   if (!D || !root) return;
-  var state = { q: '', category: 'all', chain: 'all', watchlist: false, sort: 'rank', direction: 'asc' };
+  var state = { q: '', category: 'all', chain: 'all', watchlist: false, sort: 'rank', direction: 'asc', view: 'all' };
   var usd = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
   function money(n) {
@@ -15,6 +15,31 @@
   }
   function pct(n) { return n === null || n === undefined ? 'n/a' : (n > 0 ? '+' : '') + n.toFixed(2) + '%'; }
   function age(n) { return n === null || n === undefined ? 'Unknown' : n >= 365 ? (n / 365).toFixed(1) + 'y' : n + 'd'; }
+  function whyRanked(row) {
+    var days = row.age_days === null ? 'unknown age' : age(row.age_days);
+    return 'Rank #' + row.rank + ': ' + money(row.tvl_usd) + ' TVL, ' + pct(row.growth_signal_pct) +
+      ' bounded 7-day change (support ' + row.growth_support_factor.toFixed(2) + ' × recency ' +
+      row.growth_recency_factor.toFixed(2) + '), and ' + row.maturity_multiplier.toFixed(2) +
+      '× maturity at ' + days + ' → ' + money(row.implied_value_usd) + ' implied.';
+  }
+  function categoryName(row) { return row.category || 'Other'; }
+  function peerContext(row) {
+    var peers = D.rows.filter(function (candidate) { return categoryName(candidate) === categoryName(row); });
+    var values = peers.map(function (candidate) { return candidate.implied_value_usd; }).sort(function (a, b) { return a - b; });
+    var middle = Math.floor(values.length / 2);
+    var median = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+    var categoryRank = peers.filter(function (candidate) { return candidate.rank < row.rank; }).length + 1;
+    var tvlPercentile = D.rows.length
+      ? D.rows.filter(function (candidate) { return candidate.tvl_usd <= row.tvl_usd; }).length / D.rows.length * 100
+      : 0;
+    return {
+      rank: categoryRank,
+      size: peers.length,
+      median: median,
+      tvl: peers.reduce(function (sum, peer) { return sum + peer.tvl_usd; }, 0),
+      percentile: tvlPercentile
+    };
+  }
   function el(tag, attrs) {
     var node = document.createElement(tag);
     Object.keys(attrs || {}).forEach(function (key) {
@@ -71,7 +96,7 @@
     var dlg = el('dialog', { class: 'detail', 'aria-labelledby': 'detail-title' });
     var close = el('button', { class: 'close', text: 'Close', onclick: function () { dlg.close(); } });
     dlg.appendChild(el('div', { class: 'detail-head' },
-      el('div', null, el('p', { class: 'eyebrow', text: 'RANK ' + row.rank + ' · ' + (row.watchlist ? 'WATCHLIST' : 'EARLY RADAR') }), el('h2', { id: 'detail-title', text: row.name }), el('p', { class: 'muted', text: row.slug })),
+      el('div', null, el('p', { class: 'eyebrow', text: 'RANK ' + row.rank + ' · ' + (row.watchlist ? 'WATCHLIST' : 'EARLY RADAR') }), el('h2', { id: 'detail-title', text: row.name }), el('p', { class: 'muted', text: row.slug }), el('p', { class: 'why-detail', text: whyRanked(row) })),
       close
     ));
     dlg.appendChild(el('div', { class: 'detail-grid' },
@@ -98,6 +123,16 @@
           el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { text: money(f.value) }))
         ),
         el('p', { class: 'muted tiny', text: 'Computed from snapshot TVL, 7-day change and listed_at. The formula is descriptive, not predictive.' })
+      )
+    ));
+    var peers = peerContext(row);
+    dlg.appendChild(el('section', { class: 'detail-section peer-context' },
+      el('h3', { text: 'Peer context · ' + categoryName(row) }),
+      el('div', { class: 'peer-grid' },
+        el('div', null, el('span', { text: 'Category rank' }), el('strong', { text: '#' + peers.rank + ' of ' + peers.size })),
+        el('div', null, el('span', { text: 'Category median implied value' }), el('strong', { text: money(peers.median) })),
+        el('div', null, el('span', { text: 'Category total TVL' }), el('strong', { text: money(peers.tvl) })),
+        el('div', null, el('span', { text: 'TVL percentile · ranked rows' }), el('strong', { text: peers.percentile.toFixed(0) + 'th (at or below)' }))
       )
     ));
     dlg.appendChild(el('section', { class: 'detail-section' }, el('h3', { text: 'Farm steps · costs & time' }),
@@ -133,8 +168,12 @@
       if (state.category !== 'all' && (row.category || 'Other') !== state.category) return false;
       if (state.chain !== 'all' && row.chains.indexOf(state.chain) < 0) return false;
       if (state.watchlist && !row.watchlist) return false;
+      if (state.view === 'watchlist' && !row.watchlist) return false;
+      if (state.view === 'movers' && (row.change_7d === null || row.change_7d <= 0)) return false;
       return !q || [row.name, row.slug, row.category, row.chains.join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
     }).sort(function (a, b) {
+      if (state.view === 'watchlist') return a.rank - b.rank;
+      if (state.view === 'movers') return b.change_7d - a.change_7d || a.rank - b.rank;
       var key = state.sort;
       var x = key === 'rank' ? a.rank : key === 'tvl' ? a.tvl_usd : key === 'growth' ? (a.change_7d === null ? -Infinity : a.change_7d) : a.implied_value_usd;
       var y = key === 'rank' ? b.rank : key === 'tvl' ? b.tvl_usd : key === 'growth' ? (b.change_7d === null ? -Infinity : b.change_7d) : b.implied_value_usd;
@@ -157,7 +196,7 @@
       var growth = r.change_7d === null ? 'n/a' : pct(r.change_7d);
       body.appendChild(el('tr', { tabindex: '0', onclick: function () { detail(r); }, onkeydown: function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); detail(r); } } },
         el('td', { class: 'rank', text: String(r.rank).padStart(2, '0') }),
-        el('td', null, el('strong', { text: r.name }), el('span', { class: 'subline', text: (r.category || 'Other') + ' · ' + r.chains.slice(0, 2).join(', ') })),
+        el('td', null, el('strong', { text: r.name }), el('span', { class: 'subline', text: (r.category || 'Other') + ' · ' + r.chains.slice(0, 2).join(', ') }), el('span', { class: 'why-line', text: whyRanked(r) })),
         el('td', { class: 'num', text: money(r.tvl_usd) }),
         el('td', { class: 'num ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'positive' : 'negative'), text: growth }),
         el('td', { class: 'num', text: money(r.implied_value_usd) }, el('span', { class: 'bar', style: 'width:' + Math.max(3, r.implied_value_usd / max * 100) + '%' })),
@@ -171,6 +210,18 @@
       { value: 'growth', label: '7-day growth' }
     ];
     var directionChoices = [{ value: 'desc', label: 'High → low' }, { value: 'asc', label: 'Low → high' }];
+    function viewButton(key, label) {
+      return el('button', {
+        class: 'view-button' + (state.view === key ? ' active' : ''),
+        type: 'button',
+        'aria-pressed': state.view === key ? 'true' : 'false',
+        text: label,
+        onclick: function () { state.view = key; state.watchlist = false; render(); }
+      });
+    }
+    var heading = state.view === 'movers'
+      ? 'Top movers · positive 7-day growth'
+      : state.view === 'watchlist' ? 'Watchlist · board rank order' : 'Implied value leaders';
     var shell = el('div', { class: 'shell' },
       el('header', { class: 'top' },
         el('div', null, el('p', { class: 'eyebrow', text: 'TOKEN RADAR / RESEARCH DESK' }), el('h1', { text: 'Pre-token protocol radar' })),
@@ -184,8 +235,13 @@
       ),
       modelSection(),
       el('section', { class: 'board-section' },
-        el('div', { class: 'board-heading' }, el('div', null, el('p', { class: 'eyebrow', text: 'THE BOARD' }), el('h2', { text: 'Implied value leaders' })),
+        el('div', { class: 'board-heading' }, el('div', null, el('p', { class: 'eyebrow', text: 'THE BOARD' }), el('h2', { text: heading })),
           el('span', { class: 'count', text: rows.length + ' matching rows' })
+        ),
+        el('nav', { class: 'views', 'aria-label': 'Board views' },
+          viewButton('all', 'All ranked'),
+          viewButton('movers', 'Top movers'),
+          viewButton('watchlist', 'Watchlist · ' + D.watchlist_size)
         ),
         el('div', { class: 'filters' },
           el('label', { class: 'filter search', text: 'Search' }, search),
