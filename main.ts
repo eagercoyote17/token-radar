@@ -112,7 +112,10 @@ function main(): void {
   mkdirSync(outputDir, { recursive: true });
 
   writeFileSync(join(outputDir, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-  writeFileSync(join(outputDir, 'data.js'), dataScript(radar));
+  writeFileSync(
+    join(outputDir, 'data.js'),
+    `${dataScript(radar)}window.BOARD=${JSON.stringify({ rows: board })};\n`,
+  );
   cpSync(join(repoDir, 'dashboard'), join(outputDir, 'dashboard'), { recursive: true });
   cpSync(join(repoDir, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
   writeFileSync(
